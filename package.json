@@ -1,0 +1,14 @@
+{
+  "name": "plaid-webhook-service",
+  "version": "1.0.0",
+  "description": "Plaid webhook ingestion service for Supabase",
+  "type": "module",
+  "scripts": {},
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "plaid-fetch": "^1.0.2"
+  },
+  "devDependencies": {
+    "vercel": "^37.14.0"
+  }
+}
