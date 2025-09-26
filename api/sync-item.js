@@ -1,4 +1,3 @@
-import { supabase } from '../lib/supabase.js';
 import { syncTransactions } from '../lib/sync-transactions.js';
 import { withRetry } from '../lib/retry.js';
 
