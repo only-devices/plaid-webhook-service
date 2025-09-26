@@ -1,7 +1,5 @@
 import { supabase } from '../../lib/supabase.js';
-import { syncTransactions } from '../../lib/sync-transactions.js';
 import { updateItemStatus } from '../../lib/item-status.js';
-import { withRetry } from '../../lib/retry.js';
 
 /**
  * Vercel Edge Function: Receives Plaid webhooks
@@ -88,15 +86,9 @@ async function handleTransactionWebhook(webhook) {
   console.log(`Handling TRANSACTIONS webhook: ${webhook_code}`);
 
   switch (webhook_code) {
+    // Only listening to hook(s) relevant for /transactions/sync
     case 'SYNC_UPDATES_AVAILABLE':
-    case 'HISTORICAL_UPDATE':
-    case 'DEFAULT_UPDATE':
-      await triggerTransactionSync(item_id);
-      break;
-
-    case 'TRANSACTIONS_REMOVED':
-      // Already handled in sync process
-      console.log('TRANSACTIONS_REMOVED - no action needed');
+      await queueTransactionSync(item_id);  // Queue instead of immediate sync
       break;
 
     default:
@@ -122,6 +114,7 @@ async function handleItemWebhook(webhook) {
       break;
 
     case 'PENDING_EXPIRATION':
+    case 'PENDING_DISCONNECT':
       await updateItemStatus(
         item_id,
         'active',
@@ -133,7 +126,23 @@ async function handleItemWebhook(webhook) {
       await updateItemStatus(
         item_id,
         'inactive',
-        'User revoked permissions at institution'
+        'User revoked permissions via Plaid'
+      );
+      break;
+
+    case 'USER_ACCOUNT_REVOKED':
+      await updateItemStatus(
+        item_id,
+        'inactive',
+        'User revoked permissions via fininancial institution'
+      );
+      break;
+
+    case 'LOGIN_REPAIRED':
+      await updateItemStatus(
+        item_id,
+        'active',
+        'Item repaired by user at institution'
       );
       break;
 
@@ -147,32 +156,22 @@ async function handleItemWebhook(webhook) {
 }
 
 /**
- * Trigger transaction sync for an item
+ * Queue transaction sync for an item (don't sync immediately)
  */
-async function triggerTransactionSync(plaidItemId) {
-  // Fetch item details
-  const { data: item, error } = await supabase
+async function queueTransactionSync(plaidItemId) {
+  // Mark item as having updates available (queue for next user login)
+  const { error } = await supabase
     .from('plaid_items')
-    .select('plaid_access_token, user_id, sync_cursor')
-    .eq('plaid_item_id', plaidItemId)
-    .single();
+    .update({ 
+      sync_status: 'updates_available',
+      updated_at: new Date().toISOString()
+    })
+    .eq('plaid_item_id', plaidItemId);
 
-  if (error || !item) {
-    console.error('Error fetching item:', error);
-    throw new Error(`Item not found: ${plaidItemId}`);
+  if (error) {
+    console.error('Error queueing sync:', error);
+    throw error;
   }
 
-  const { plaid_access_token, user_id, sync_cursor } = item;
-
-  // Perform sync with retry logic
-  await withRetry(async () => {
-    return await syncTransactions(
-      plaid_access_token,
-      plaidItemId,
-      user_id,
-      sync_cursor
-    );
-  });
-
-  console.log(`Transaction sync triggered for item ${plaidItemId}`);
+  console.log(`Updates queued for item ${plaidItemId} - will sync on next user login`);
 }
