@@ -1,0 +1,342 @@
+openapi: 3.0.3
+info:
+  title: Plaid Webhook Service
+  description: A Vercel Edge Function service for handling Plaid webhooks and managing financial data in Supabase
+  version: 1.0.0
+  contact:
+    name: Plaid Webhook Service
+servers:
+  - url: https://your-vercel-app.vercel.app
+    description: Production server
+  - url: http://localhost:3000
+    description: Development server
+
+paths:
+  /api/webhooks/plaid:
+    post:
+      summary: Handle Plaid webhooks
+      description: Receives and processes webhooks from Plaid for transaction and item updates
+      tags:
+        - Webhooks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                webhook_type:
+                  type: string
+                  enum: [TRANSACTIONS, ITEM]
+                  description: Type of webhook event
+                webhook_code:
+                  type: string
+                  description: Specific webhook code
+                item_id:
+                  type: string
+                  description: Plaid item ID
+                error:
+                  type: object
+                  description: Error details (if applicable)
+              required:
+                - webhook_type
+                - webhook_code
+                - item_id
+            examples:
+              transaction_webhook:
+                summary: Transaction webhook
+                value:
+                  webhook_type: "TRANSACTIONS"
+                  webhook_code: "SYNC_UPDATES_AVAILABLE"
+                  item_id: "item-123"
+              item_webhook:
+                summary: Item webhook
+                value:
+                  webhook_type: "ITEM"
+                  webhook_code: "ERROR"
+                  item_id: "item-123"
+                  error:
+                    error_message: "Invalid credentials"
+      responses:
+        '200':
+          description: Webhook processed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+        '405':
+          description: Method not allowed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Method not allowed"
+        '500':
+          description: Webhook processing failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Webhook processing failed"
+                  message:
+                    type: string
+                    example: "Database connection error"
+
+  /api/sync-item:
+    post:
+      summary: Sync Plaid item transactions
+      description: Triggered by Supabase database webhook to sync transactions for a Plaid item
+      tags:
+        - Sync
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type:
+                  type: string
+                  enum: [INSERT, UPDATE]
+                  description: Database event type
+                table:
+                  type: string
+                  example: "plaid_items"
+                  description: Database table name
+                record:
+                  type: object
+                  properties:
+                    plaid_item_id:
+                      type: string
+                      description: Plaid item ID
+                    plaid_access_token:
+                      type: string
+                      description: Plaid access token
+                    user_id:
+                      type: string
+                      description: User ID
+                    sync_cursor:
+                      type: string
+                      description: Sync cursor for incremental updates
+                    sync_status:
+                      type: string
+                      enum: [pending, completed, updates_available]
+                      description: Current sync status
+                  required:
+                    - plaid_item_id
+                    - plaid_access_token
+                    - user_id
+                    - sync_status
+            example:
+              type: "INSERT"
+              table: "plaid_items"
+              record:
+                plaid_item_id: "item-123"
+                plaid_access_token: "access-sandbox-abc123"
+                user_id: "user-456"
+                sync_cursor: null
+                sync_status: "pending"
+      responses:
+        '200':
+          description: Sync completed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  plaid_item_id:
+                    type: string
+                    example: "item-123"
+                  transactions_added:
+                    type: integer
+                    example: 25
+                  transactions_updated:
+                    type: integer
+                    example: 3
+                  next_cursor:
+                    type: string
+                    example: "cursor-abc123"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Missing required fields"
+        '500':
+          description: Sync failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Sync failed"
+                  message:
+                    type: string
+                    example: "Plaid API error"
+
+  /api/delete:
+    post:
+      summary: Delete Plaid data
+      description: Delete Plaid items, accounts, and transactions based on provided identifiers
+      tags:
+        - Delete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                item_id:
+                  type: string
+                  description: Plaid item ID to delete
+                account_id:
+                  type: string
+                  description: Plaid account ID to delete
+                user_id:
+                  type: string
+                  description: User ID to delete all data for
+                preserve_user:
+                  type: boolean
+                  default: false
+                  description: If true, preserves user profile and only clears data (clean slate)
+              anyOf:
+                - required: [item_id]
+                - required: [account_id]
+                - required: [user_id]
+            examples:
+              delete_item:
+                summary: Delete specific item
+                value:
+                  item_id: "item-123"
+              delete_account:
+                summary: Delete specific account
+                value:
+                  account_id: "account-456"
+              delete_user:
+                summary: Delete user (mark as deleted)
+                value:
+                  user_id: "user-789"
+              clean_slate:
+                summary: Clean slate for user
+                value:
+                  user_id: "user-789"
+                  preserve_user: true
+      responses:
+        '200':
+          description: Deletion completed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: "Deletion completed successfully"
+                  plaid_removed:
+                    type: boolean
+                    description: Whether Plaid API was called successfully
+                    example: true
+                  deleted_transactions:
+                    type: integer
+                    description: Number of transactions deleted
+                    example: 1250
+                  deleted_accounts:
+                    type: integer
+                    description: Number of accounts deleted
+                    example: 8
+                  deleted_items:
+                    type: integer
+                    description: Number of items deleted
+                    example: 32
+                  plaid_items_removed:
+                    type: integer
+                    description: Number of items removed via Plaid API
+                    example: 32
+                  user_marked_deleted:
+                    type: boolean
+                    description: Whether user was marked as deleted
+                    example: false
+                  preserve_user:
+                    type: boolean
+                    description: Whether user profile was preserved
+                    example: true
+                  note:
+                    type: string
+                    description: Additional information about the operation
+                    example: "Account-only deletion (item has other accounts)"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "At least one of item_id, account_id, or user_id is required"
+        '405':
+          description: Method not allowed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Method not allowed"
+        '500':
+          description: Delete operation failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Delete operation failed"
+                  message:
+                    type: string
+                    example: "Plaid API call failed"
+
+tags:
+  - name: Webhooks
+    description: Plaid webhook handling
+  - name: Sync
+    description: Transaction synchronization
+  - name: Delete
+    description: Data deletion operations
+
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+      required:
+        - error
